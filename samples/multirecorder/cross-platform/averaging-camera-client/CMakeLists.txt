@@ -4,8 +4,7 @@ project(multirecorder-cross-platform-averaging-camera-client VERSION 0.1.0 LANGU
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../../../cmake/CMakeLists.txt")
 ximea_find_sdk(REQUIRED)
-# The MultiRecorder sources ship with the XIMEA SP examples; without them the
-# sample is skipped with a warning.
+
 ximea_find_multirecorder()
 if(NOT XIMEA_MULTIRECORDER_FOUND)
     return()

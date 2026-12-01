@@ -4,8 +4,7 @@ project(gentl-cross-platform-capture-10-images-to-file VERSION 0.1.0 LANGUAGES C
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../../../cmake/CMakeLists.txt")
 ximea_find_sdk(REQUIRED)
-# The GenTL headers ship with the XIMEA SP examples; without them the sample is
-# skipped with a warning.
+
 ximea_find_gentl()
 if(NOT XIMEA_GENTL_FOUND)
     return()

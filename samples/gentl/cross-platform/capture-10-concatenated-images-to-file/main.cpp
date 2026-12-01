@@ -25,8 +25,6 @@
 #include <tiffio.h>
 
 // xiApi.h pulls in <windows.h>, so it must come before the SDK GenTL helper
-// headers: they declare `using namespace std;`, which makes the Windows `byte`
-// type ambiguous with std::byte in C++17.
 #include <xiApi.h>
 #include <xi_GenTL.h>
 

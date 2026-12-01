@@ -4,8 +4,7 @@ project(gentl-cross-platform-capture-10-concatenated-images-to-file VERSION 0.1.
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../../../cmake/CMakeLists.txt")
 ximea_find_sdk(REQUIRED)
-# The GenTL headers and helpers ship with the XIMEA SP examples; without them
-# the sample is skipped with a warning.
+
 ximea_find_gentl()
 if(NOT XIMEA_GENTL_FOUND)
     return()

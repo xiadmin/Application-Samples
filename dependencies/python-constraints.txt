@@ -1,13 +1,3 @@
-# Central versions of every Python package the samples use, with the SHA-256
-# of each file PyPI publishes for that version. A sample's requirements.txt
-# activates this file with -c and lists bare package names; pip installs only
-# files whose hash is listed here and rejects anything else. pip 26.3 or newer
-# applies these hashes to the bare names.
-#
-# To change a version, edit its pin, then rewrite the hashes from the
-# Application-Samples-Infra repository:
-#   python scripts/update-python-hashes.py
-
 genicam==1.6.0 \
     --hash=sha256:064a87188b6102bac03a8ab1ccff5280e8fa4cf6378448e6286ed6f4cc9f7a64 \
     --hash=sha256:1d2bb3f39443c5bc248fcbde83a3a973370ca43588a7c1ded7d7324d7d9427d3 \
