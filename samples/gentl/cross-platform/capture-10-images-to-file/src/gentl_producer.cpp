@@ -90,6 +90,9 @@ GenTLProducer::GenTLProducer(const std::string& ctiPath) : m_module(openModule(c
     resolve(p_module, "GCCloseLib", m_api.gcCloseLib);
     resolve(p_module, "GCReadPort", m_api.gcReadPort);
     resolve(p_module, "GCWritePort", m_api.gcWritePort);
+    resolve(p_module, "GCGetPortInfo", m_api.gcGetPortInfo);
+    resolve(p_module, "GCGetNumPortURLs", m_api.gcGetNumPortURLs);
+    resolve(p_module, "GCGetPortURLInfo", m_api.gcGetPortURLInfo);
     resolve(p_module, "GCRegisterEvent", m_api.gcRegisterEvent);
     resolve(p_module, "GCUnregisterEvent", m_api.gcUnregisterEvent);
     resolve(p_module, "EventGetData", m_api.eventGetData);

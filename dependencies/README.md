@@ -15,6 +15,7 @@ All external libraries the samples use are located in this folder.
 | `nuget.config` | NuGet settings for downloads: nuget.org only, its signature required. |
 | `nuget-local.config` | NuGet settings for your own packages in `local/nuget/`: no remote source, no signature check. |
 | `install-opencv-windows.ps1` | Windows only: downloads the pinned OpenCV installer, checks its SHA256 and unpacks it. |
+| `install-genapi.cmake` | Run with `cmake -P`: downloads the pinned GenICam Package from emva.org, checks its SHA256 and unpacks the GenApi SDK and Runtime for one platform into `cache/genapi/`. |
 | `local/` | Copies you provide yourself: `cmake/`, `nuget/` and `wheels/`; see [Providing a library yourself](#providing-a-library-yourself). Not committed. |
 | `cache/` | What builds download automatically. |
 
@@ -34,7 +35,7 @@ cmake --build <libtiff-build> --config Release
 cmake --install <libtiff-build> --config Release
 ```
 
-A prebuilt package that ships a CMake config (for example `lib/cmake/<Library>/`) can be unpacked into `local/cmake/<library>/` as is. A library installed with your system package manager (apt, Homebrew, vcpkg) needs nothing here; point `CMAKE_PREFIX_PATH` at it only if `find_package` does not find it.
+A prebuilt package that ships a CMake config (for example `lib/cmake/<Library>/`) can be unpacked into `local/cmake/<library>/` as is. GenICam GenApi is one: unpack `GenApi-<version>-<platform>-SDK` and `GenApi-<version>-<platform>-Runtime` from the `Reference Implementation/<platform>/` folder of the [GenICam Package](https://www.emva.org/standards-technology/genicam/genicam-downloads/) both into `local/cmake/genapi/`. A library installed with your system package manager (apt, Homebrew, vcpkg) needs nothing here; point `CMAKE_PREFIX_PATH` at it only if `find_package` does not find it.
 
 ### C#: `local/nuget/`
 

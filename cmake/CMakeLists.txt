@@ -602,6 +602,200 @@ function(ximea_find_gentl)
     endif()
 endfunction()
 
+# GenICam GenApi, the EMVA reference implementation that reads a device's
+# GenICam XML into a node map. It ships as prebuilt binaries inside the GenICam
+# Package; dependencies/install-genapi.cmake downloads the pinned,
+# SHA-256-checked package and unpacks GenApi for this platform. A configure that
+# finds no GenApi runs it only when AUTOMATICALLY_DOWNLOAD_DEPENDENCIES is set.
+get_filename_component(_APPLICATION_SAMPLES_GENAPI_INSTALLER
+    "${CMAKE_CURRENT_LIST_DIR}/../dependencies/install-genapi.cmake" ABSOLUTE)
+# Where a user unpacks their own GenApi (SDK and Runtime into one folder).
+get_filename_component(_APPLICATION_SAMPLES_GENAPI_LOCAL_ROOT
+    "${CMAKE_CURRENT_LIST_DIR}/../dependencies/local/cmake/genapi" ABSOLUTE)
+
+# The script's defaults are the single pin of the GenApi version and package
+# SHA256; read them so the configure output names exactly what gets downloaded.
+set(_APPLICATION_SAMPLES_GENAPI_VERSION "")
+set(_APPLICATION_SAMPLES_GENAPI_URL "")
+set(_APPLICATION_SAMPLES_GENAPI_SHA256 "")
+file(STRINGS "${_APPLICATION_SAMPLES_GENAPI_INSTALLER}" _application_samples_genapi_pins
+    REGEX "^[ \t]*set\\(GenApi(Version|PackageUrl|PackageSha256)[ \t]+\"")
+foreach(_line IN LISTS _application_samples_genapi_pins)
+    if(_line MATCHES "set\\(GenApiVersion[ \t]+\"([^\"]+)\"")
+        set(_APPLICATION_SAMPLES_GENAPI_VERSION "${CMAKE_MATCH_1}")
+    elseif(_line MATCHES "set\\(GenApiPackageUrl[ \t]+\"([^\"]+)\"")
+        set(_APPLICATION_SAMPLES_GENAPI_URL "${CMAKE_MATCH_1}")
+    elseif(_line MATCHES "set\\(GenApiPackageSha256[ \t]+\"([0-9a-fA-F]+)\"")
+        set(_APPLICATION_SAMPLES_GENAPI_SHA256 "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+unset(_line)
+unset(_application_samples_genapi_pins)
+
+set(_APPLICATION_SAMPLES_GENAPI_TARGETS
+    GenICam::GCBase GenICam::Log GenICam::GenApi
+    GenICam::MathParser GenICam::NodeMapData GenICam::XmlParser)
+
+# Finds GenApi and sets APPLICATION_SAMPLES_GENAPI_FOUND. Found, it defines
+# GenICam::GenApi (from GenApi's own CMake package) for the sample to link,
+# and application_samples_genapi_runtime() puts its shared libraries where the
+# executable finds them. A sample skips itself when it is not found.
+function(application_samples_find_genapi)
+    set(APPLICATION_SAMPLES_GENAPI_FOUND FALSE PARENT_SCOPE)
+
+    # The GenICam Package's own name for the build of each platform.
+    set(_platform "")
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        if(WIN32 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+            set(_platform "Win64_x64")
+        elseif(APPLE)
+            set(_platform "Mac64_Universal")
+        elseif(UNIX AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+            set(_platform "Linux64_x64")
+        elseif(UNIX AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+            set(_platform "Linux64_ARM")
+        endif()
+    endif()
+    if(_platform STREQUAL "")
+        message(WARNING
+            "GenICam GenApi has no build for ${CMAKE_SYSTEM_NAME} "
+            "${CMAKE_SYSTEM_PROCESSOR} (${CMAKE_SIZEOF_VOID_P}-byte pointers), "
+            "skipping ${PROJECT_NAME}. GenApi ships for 64-bit Windows x64, Linux "
+            "x64, Linux ARM64 and macOS.")
+        _ximea_sample_skip_marker(REASON "GenICam GenApi has no build for this platform")
+        return()
+    endif()
+
+    set(_local_root "${_APPLICATION_SAMPLES_GENAPI_LOCAL_ROOT}")
+    set(_cache_root "${APPLICATION_SAMPLES_CACHE_DIR}/genapi")
+    set(_cache_prefix "${_cache_root}/${_APPLICATION_SAMPLES_GENAPI_VERSION}/${_platform}")
+    # GenApiConfig.cmake sits in <root>/cmake/<platform>, which find_package
+    # does not search below a prefix, so name those folders. A GenApi_DIR the
+    # user sets is searched first.
+    set(_genapi_paths
+        "${_local_root}/cmake/${_platform}"
+        "${_cache_prefix}/cmake/${_platform}")
+
+    if(NOT TARGET GenICam::GenApi)
+        find_package(GenApi CONFIG QUIET PATHS ${_genapi_paths})
+    endif()
+
+    _application_samples_should_download(_should_download)
+    if(NOT TARGET GenICam::GenApi AND _should_download)
+        if(_APPLICATION_SAMPLES_GENAPI_VERSION STREQUAL ""
+           OR _APPLICATION_SAMPLES_GENAPI_URL STREQUAL ""
+           OR _APPLICATION_SAMPLES_GENAPI_SHA256 STREQUAL "")
+            message(FATAL_ERROR
+                "Could not read the GenApiVersion, GenApiPackageUrl and "
+                "GenApiPackageSha256 defaults from ${_APPLICATION_SAMPLES_GENAPI_INSTALLER}.")
+        endif()
+        message(STATUS
+            "GenApi not found; running ${_APPLICATION_SAMPLES_GENAPI_INSTALLER}: "
+            "download ${_APPLICATION_SAMPLES_GENAPI_URL} "
+            "(SHA256 ${_APPLICATION_SAMPLES_GENAPI_SHA256}) and unpack GenApi "
+            "${_APPLICATION_SAMPLES_GENAPI_VERSION} into ${_cache_prefix}.")
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}"
+                "-DInstallRoot=${_cache_root}"
+                "-DDownloadDir=${APPLICATION_SAMPLES_CACHE_DIR}/downloads"
+                "-DPlatform=${_platform}"
+                -P "${_APPLICATION_SAMPLES_GENAPI_INSTALLER}"
+            RESULT_VARIABLE _install_result)
+        if(NOT _install_result EQUAL 0)
+            # The user consented to the download; a hash mismatch or failed
+            # unpack must stop the configure, not turn into a skipped sample.
+            message(FATAL_ERROR
+                "Installing GenApi failed (${_install_result}); see the output "
+                "above. Run 'cmake -DInstallRoot=... -DDownloadDir=... "
+                "-DPlatform=${_platform} -P dependencies/install-genapi.cmake' "
+                "directly to retry, or unset AUTOMATICALLY_DOWNLOAD_DEPENDENCIES "
+                "and provide GenApi yourself.")
+        endif()
+        # find_package cached GenApi_DIR as NOTFOUND, so it searches again.
+        find_package(GenApi CONFIG QUIET PATHS ${_genapi_paths})
+    endif()
+
+    if(NOT TARGET GenICam::GenApi)
+        message(WARNING
+            "GenICam GenApi not found, skipping ${PROJECT_NAME}. Nothing is "
+            "downloaded unless you ask for it. Either:\n"
+            "  1. Provide it yourself: download the GenICam Package from\n"
+            "     https://www.emva.org/standards-technology/genicam/genicam-downloads/\n"
+            "     and unpack both GenApi-<version>-${_platform}-SDK and\n"
+            "     GenApi-<version>-${_platform}-Runtime from its\n"
+            "     'Reference Implementation/${_platform}' folder into\n"
+            "     ${_local_root}\n"
+            "     (or anywhere else, and set GenApi_DIR to its cmake/${_platform} folder),\n"
+            "     then configure again.\n"
+            "  2. Let the build download it: set the environment variable\n"
+            "     AUTOMATICALLY_DOWNLOAD_DEPENDENCIES=1 and configure again. It fetches\n"
+            "       ${_APPLICATION_SAMPLES_GENAPI_URL}\n"
+            "     and accepts it only if it matches the SHA256 pinned in\n"
+            "     dependencies/install-genapi.cmake.\n"
+            "       bash:       export AUTOMATICALLY_DOWNLOAD_DEPENDENCIES=1\n"
+            "       PowerShell: $env:AUTOMATICALLY_DOWNLOAD_DEPENDENCIES = '1'\n")
+        _ximea_sample_skip_marker(REASON "GenICam GenApi not found")
+        return()
+    endif()
+    _ximea_sample_skip_marker()
+
+    get_filename_component(_genapi_root "${GenApi_DIR}/../.." ABSOLUTE)
+    get_property(_is_prepared TARGET GenICam::GCBase PROPERTY _APPLICATION_SAMPLES_PREPARED)
+    if(NOT _is_prepared)
+        set_property(TARGET GenICam::GCBase PROPERTY _APPLICATION_SAMPLES_PREPARED TRUE)
+        # The package attaches its headers as file sets, which CMake before
+        # 3.23 ignores; name the include folder so older CMake finds them too.
+        # The build links the libraries itself, so the headers' MSVC
+        # '#pragma comment(lib)' auto-linking is turned off.
+        set_property(TARGET GenICam::GCBase APPEND PROPERTY
+            INTERFACE_INCLUDE_DIRECTORIES "${_genapi_root}/library/CPP/include")
+        set_property(TARGET GenICam::GCBase APPEND PROPERTY
+            INTERFACE_COMPILE_DEFINITIONS GENICAM_NO_AUTO_IMPLIB)
+        # Only Release binaries ship. Debug builds of the sample use them too;
+        # GenApi passes only its own gcstring and interface types across the
+        # library boundary, so the different C runtime does not matter.
+        foreach(_target IN LISTS _APPLICATION_SAMPLES_GENAPI_TARGETS)
+            set_target_properties(${_target} PROPERTIES
+                MAP_IMPORTED_CONFIG_DEBUG Release
+                MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release
+                MAP_IMPORTED_CONFIG_MINSIZEREL Release)
+        endforeach()
+    endif()
+
+    message(STATUS "GenICam GenApi found in ${_genapi_root}")
+    set(APPLICATION_SAMPLES_GENAPI_FOUND TRUE PARENT_SCOPE)
+endfunction()
+
+# Puts the GenApi shared libraries where the executable finds them: next to it
+# on Windows, which has no RPATH, and in the install prefix's lib folder
+# elsewhere, where the build tree uses the RPATH CMake derives from the
+# imported locations.
+function(application_samples_genapi_runtime)
+    cmake_parse_arguments(ARG "" "TARGET" "" ${ARGN})
+    if(NOT ARG_TARGET)
+        message(FATAL_ERROR "application_samples_genapi_runtime: TARGET must be specified")
+    endif()
+
+    set(_files)
+    foreach(_target IN LISTS _APPLICATION_SAMPLES_GENAPI_TARGETS)
+        list(APPEND _files "$<TARGET_FILE:${_target}>")
+    endforeach()
+
+    if(WIN32)
+        add_custom_command(TARGET ${ARG_TARGET} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${_files} "$<TARGET_FILE_DIR:${ARG_TARGET}>")
+        install(FILES ${_files} DESTINATION bin)
+    else()
+        install(FILES ${_files} DESTINATION lib)
+        if(APPLE)
+            set_property(TARGET ${ARG_TARGET} APPEND PROPERTY INSTALL_RPATH "@loader_path/../lib")
+        else()
+            set_property(TARGET ${ARG_TARGET} APPEND PROPERTY INSTALL_RPATH "$ORIGIN/../lib")
+        endif()
+    endif()
+endfunction()
+
 # Windows only: dependencies/install-opencv-windows.ps1 downloads the pinned,
 # SHA-256-checked OpenCV release installer and unpacks it. A configure that
 # finds no OpenCV runs it only when AUTOMATICALLY_DOWNLOAD_DEPENDENCIES is set,

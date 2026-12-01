@@ -34,6 +34,9 @@ struct GenTLApi
     GenTL::PGCCloseLib gcCloseLib = nullptr;
     GenTL::PGCReadPort gcReadPort = nullptr;
     GenTL::PGCWritePort gcWritePort = nullptr;
+    GenTL::PGCGetPortInfo gcGetPortInfo = nullptr;
+    GenTL::PGCGetNumPortURLs gcGetNumPortURLs = nullptr;
+    GenTL::PGCGetPortURLInfo gcGetPortURLInfo = nullptr;
     GenTL::PGCRegisterEvent gcRegisterEvent = nullptr;
     GenTL::PGCUnregisterEvent gcUnregisterEvent = nullptr;
     GenTL::PEventGetData eventGetData = nullptr;

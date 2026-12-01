@@ -1,12 +1,12 @@
 /*
- * Sample name: Capture-10-images-to-file
+ * Sample name: capture-10-images-to-file
  * Category: GenTL / low-level acquisition
  * OS platform: Cross-platform
  * Hardware platform: Cross-platform
  * API type: GenTL
- * Short description: Loads the XIMEA GenTL producer (.cti) at run time, opens
- * the first camera through the GenTL module hierarchy, captures 10 images
- * into application buffers and saves them as TIFF files.
+ * Short description: Loads the XIMEA GenTL producer (`.cti`) at run time,
+ * opens the first camera through the GenTL module hierarchy, captures 10
+ * images into application buffers and saves them as TIFF files.
  */
 
 #include <cstdint>
@@ -21,8 +21,11 @@
 #include <string>
 #include <vector>
 
+#include <GenApi/GenApi.h>
+
 #include <GenTL_v1_5.h>
 
+#include "genapi_port.h"
 #include "gentl_producer.h"
 #include "tiff_writer.h"
 
@@ -34,23 +37,6 @@ static constexpr std::size_t bufferAlignment = 4096;
 static constexpr std::uint64_t frameTimeoutMs = 2000;
 static constexpr std::uint64_t discoveryTimeoutMs = 5000;
 static constexpr float exposureUs = 1000.0f;
-
-// XIMEA producers expose camera features at fixed port addresses. The legacy
-// producer (ximea.gentl.cti) and the current one (ximea.gentl2.cti) use
-// different register maps; a generic consumer would read the addresses from
-// the device's GenICam XML instead.
-struct RegisterMap
-{
-    std::uint64_t width;
-    std::uint64_t height;
-    std::uint64_t payloadSize;
-    std::uint64_t exposureTime;
-    std::uint64_t acquisitionStart; // 0 when the producer starts the camera itself
-    std::uint64_t acquisitionStop;
-};
-
-static constexpr RegisterMap legacyRegisterMap{0x102100, 0x102200, 0x106600, 0x103400, 0, 0};
-static constexpr RegisterMap currentRegisterMap{0x200218, 0x200220, 0x200660, 0x200340, 0x200310, 0x200320};
 
 struct Options
 {
@@ -124,26 +110,50 @@ static std::string findXimeaProducer()
     return {};
 }
 
-static const RegisterMap& registerMapFor(const std::string& ctiPath)
+// Returns the named feature, or throws when the device's GenICam XML has no
+// such feature of type T (CIntegerPtr, CFloatPtr, ...).
+template <typename T>
+static T requireFeature(GenApi::CNodeMapRef& nodeMap, const char* p_name)
 {
-    const std::string fileName = fs::path(ctiPath).filename().string();
-    return fileName.find("gentl2") != std::string::npos ? currentRegisterMap : legacyRegisterMap;
+    T feature = nodeMap._GetNode(p_name);
+    if (!feature.IsValid())
+        throw std::runtime_error(std::string("the camera device has no ") + p_name + " feature of the expected type");
+    return feature;
 }
 
-static std::uint32_t readRegister(const sample::GenTLApi& api, GenTL::PORT_HANDLE port, std::uint64_t address)
+// The sample saves 8-bit monochrome TIFFs, so it asks for Mono8 where the
+// camera offers it.
+static void selectMono8(GenApi::CNodeMapRef& nodeMap)
 {
-    std::uint32_t value = 0;
-    std::size_t size = sizeof(value);
-    sample::checkGc(api.gcReadPort(port, address, &value, &size), "GCReadPort");
-    return value;
+    GenApi::CEnumerationPtr pixelFormat = nodeMap._GetNode("PixelFormat");
+    if (!GenApi::IsWritable(pixelFormat))
+        return;
+    GenApi::CEnumEntryPtr mono8 = pixelFormat->GetEntryByName("Mono8");
+    if (GenApi::IsAvailable(mono8))
+        pixelFormat->SetIntValue(mono8->GetValue());
 }
 
-// Writes a XIMEA command register. The producer expects a size_t-sized write.
-static GenTL::GC_ERROR writeCommand(const sample::GenTLApi& api, GenTL::PORT_HANDLE port, std::uint64_t address,
-                                    std::size_t value)
+// Executes a command feature if the device offers it now. Returns false when
+// it does not; for AcquisitionStart and AcquisitionStop this means the
+// producer starts and stops the camera itself with the data stream.
+static bool executeIfAvailable(GenApi::CNodeMapRef& nodeMap, const char* p_name)
 {
-    std::size_t size = sizeof(value);
-    return api.gcWritePort(port, address, &value, &size);
+    GenApi::CCommandPtr command = nodeMap._GetNode(p_name);
+    if (!GenApi::IsAvailable(command) || !GenApi::IsWritable(command))
+        return false;
+    command->Execute();
+    return true;
+}
+
+// Sets an integer feature if the device offers it now. Returns false when it
+// does not.
+static bool setIntegerIfWritable(GenApi::CNodeMapRef& nodeMap, const char* p_name, std::int64_t value)
+{
+    GenApi::CIntegerPtr feature = nodeMap._GetNode(p_name);
+    if (!GenApi::IsWritable(feature))
+        return false;
+    feature->SetValue(value);
+    return true;
 }
 
 static int run(const Options& options)
@@ -159,7 +169,6 @@ static int run(const Options& options)
     std::cout << "Loading GenTL producer " << ctiPath << "\n";
     sample::GenTLProducer producer(ctiPath);
     const sample::GenTLApi& api = producer.api();
-    const RegisterMap& registers = registerMapFor(ctiPath);
 
     GenTL::TL_HANDLE system = nullptr;
     sample::checkGc(api.tlOpen(&system), "TLOpen");
@@ -206,23 +215,36 @@ static int run(const Options& options)
     GenTL::PORT_HANDLE port = nullptr;
     sample::checkGc(api.devGetPort(device, &port), "DevGetPort");
 
-    const std::uint32_t width = readRegister(api, port, registers.width);
-    const std::uint32_t height = readRegister(api, port, registers.height);
-    const std::uint32_t payloadSize = readRegister(api, port, registers.payloadSize);
-    std::cout << "Resolution " << width << "x" << height << ", payload " << payloadSize << " bytes\n";
+    // The device describes its features in a GenICam XML file. GenApi reads
+    // it into a node map, which turns feature names into the register accesses
+    // this particular camera and producer need.
+    sample::GenTLPort genApiPort(api, port);
+    GenApi::CNodeMapRef nodeMap;
+    const std::string xmlUrl = sample::loadDeviceNodeMap(api, genApiPort, port, nodeMap);
+    std::cout << "GenICam XML " << xmlUrl << "\n";
 
-    // The sample saves 8-bit monochrome TIFFs, so the payload must hold at
-    // least one byte per pixel.
-    const std::size_t imageBytes = static_cast<std::size_t>(width) * height;
-    if (width == 0 || height == 0 || payloadSize < imageBytes)
+    selectMono8(nodeMap);
+    requireFeature<GenApi::CFloatPtr>(nodeMap, "ExposureTime")->SetValue(exposureUs);
+
+    // Read after the settings above, which can change the payload size.
+    const std::int64_t width = requireFeature<GenApi::CIntegerPtr>(nodeMap, "Width")->GetValue();
+    const std::int64_t height = requireFeature<GenApi::CIntegerPtr>(nodeMap, "Height")->GetValue();
+    const std::int64_t payloadSize = requireFeature<GenApi::CIntegerPtr>(nodeMap, "PayloadSize")->GetValue();
+    GenApi::CEnumerationPtr pixelFormat = nodeMap._GetNode("PixelFormat");
+    const std::string pixelFormatName =
+        GenApi::IsReadable(pixelFormat) ? std::string(pixelFormat->ToString().c_str()) : std::string("unknown");
+    std::cout << "Resolution " << width << "x" << height << ", pixel format " << pixelFormatName << ", payload "
+              << payloadSize << " bytes\n";
+
+    // The sample saves 8-bit monochrome TIFFs: one byte per pixel.
+    if (width <= 0 || height <= 0 || payloadSize < width * height ||
+        (pixelFormatName != "Mono8" && pixelFormatName != "unknown"))
     {
-        std::cerr << "Error: the camera device reports an unsupported image size or pixel format\n";
+        std::cerr << "Error: the sample saves Mono8 images, but the camera device delivers " << pixelFormatName
+                  << " at " << width << "x" << height << "\n";
         return EXIT_FAILURE;
     }
-
-    float exposure = exposureUs;
-    std::size_t exposureSize = sizeof(exposure);
-    sample::checkGc(api.gcWritePort(port, registers.exposureTime, &exposure, &exposureSize), "GCWritePort(exposure)");
+    const std::size_t bufferSize = static_cast<std::size_t>(payloadSize);
 
     char streamId[256] = "";
     std::size_t streamIdSize = sizeof(streamId);
@@ -242,14 +264,14 @@ static int run(const Options& options)
     });
     for (auto& bytes : storage)
     {
-        bytes.resize(payloadSize + bufferAlignment);
+        bytes.resize(bufferSize + bufferAlignment);
         void* p_aligned = bytes.data();
         std::size_t space = bytes.size();
-        if (std::align(bufferAlignment, payloadSize, p_aligned, space) == nullptr)
+        if (std::align(bufferAlignment, bufferSize, p_aligned, space) == nullptr)
             throw std::runtime_error("could not align a buffer to " + std::to_string(bufferAlignment) + " bytes");
 
         GenTL::BUFFER_HANDLE buffer = nullptr;
-        sample::checkGc(api.dsAnnounceBuffer(stream, p_aligned, payloadSize, nullptr, &buffer), "DSAnnounceBuffer");
+        sample::checkGc(api.dsAnnounceBuffer(stream, p_aligned, bufferSize, nullptr, &buffer), "DSAnnounceBuffer");
         buffers.push_back(buffer);
         sample::checkGc(api.dsQueueBuffer(stream, buffer), "DSQueueBuffer");
     }
@@ -260,15 +282,38 @@ static int run(const Options& options)
         sample::reportCleanupFailure(api.gcUnregisterEvent(stream, GenTL::EVENT_NEW_BUFFER), "GCUnregisterEvent");
     });
 
+    // SFNC: lock the transport-layer parameters (such as PayloadSize) while
+    // the stream runs. Devices without TLParamsLocked need no lock.
+    const bool isLocked = setIntegerIfWritable(nodeMap, "TLParamsLocked", 1);
+    sample::ScopeGuard unlockParameters([&] {
+        if (!isLocked)
+            return;
+        try
+        {
+            setIntegerIfWritable(nodeMap, "TLParamsLocked", 0);
+        }
+        catch (const GenICam::GenericException& error)
+        {
+            std::cerr << "Warning: TLParamsLocked = 0 failed: " << error.GetDescription() << "\n";
+        }
+    });
+
     sample::checkGc(api.dsStartAcquisition(stream, GenTL::ACQ_START_FLAGS_DEFAULT, GENTL_INFINITE),
                     "DSStartAcquisition");
     sample::ScopeGuard stopAcquisition([&] {
-        if (registers.acquisitionStop != 0)
-            sample::reportCleanupFailure(writeCommand(api, port, registers.acquisitionStop, 0), "AcquisitionStop");
+        // Runs from a destructor, so a failure is reported rather than thrown.
+        try
+        {
+            executeIfAvailable(nodeMap, "AcquisitionStop");
+        }
+        catch (const GenICam::GenericException& error)
+        {
+            std::cerr << "Warning: AcquisitionStop failed: " << error.GetDescription() << "\n";
+        }
         sample::reportCleanupFailure(api.dsStopAcquisition(stream, GenTL::ACQ_STOP_FLAGS_DEFAULT), "DSStopAcquisition");
     });
-    if (registers.acquisitionStart != 0)
-        sample::checkGc(writeCommand(api, port, registers.acquisitionStart, 1), "AcquisitionStart");
+    if (!executeIfAvailable(nodeMap, "AcquisitionStart"))
+        std::cout << "AcquisitionStart is not available; the producer starts the camera with the stream\n";
 
     std::error_code directoryError;
     fs::create_directories(options.outputDir, directoryError);
@@ -301,7 +346,8 @@ static int run(const Options& options)
         char fileName[32];
         std::snprintf(fileName, sizeof(fileName), "image_%02d.tiff", i);
         const fs::path filePath = options.outputDir / fileName;
-        sample::writeMono8Tiff(filePath.string(), static_cast<const std::uint8_t*>(p_data), width, height);
+        sample::writeMono8Tiff(filePath.string(), static_cast<const std::uint8_t*>(p_data),
+                               static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
         std::cout << "Saved " << filePath.string() << "\n";
         ++savedCount;
 
@@ -330,6 +376,12 @@ int main(int argc, char* argv[])
     try
     {
         return run(*options);
+    }
+    catch (const GenICam::GenericException& error)
+    {
+        // GenApi reports feature access errors this way, not as std::exception.
+        std::cerr << "Error: " << error.GetDescription() << "\n";
+        return EXIT_FAILURE;
     }
     catch (const std::exception& error)
     {
