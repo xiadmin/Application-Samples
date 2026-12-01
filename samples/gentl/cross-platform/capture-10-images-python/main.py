@@ -63,6 +63,12 @@ def find_ximea_producer() -> Path | None:
 
 def install_requirements(package: str) -> bool:
     """Install this sample's requirements.txt if the user allowed downloads.
+
+    Runs only when the environment variable AUTOMATICALLY_DOWNLOAD_DEPENDENCIES
+    is 1, ON, TRUE or YES; pip then accepts only packages whose hashes match
+    dependencies/python-constraints.txt. Returns whether the install ran and
+    succeeded; otherwise prints how to provide the package to stderr. A copy
+    the user installs themselves is not checked.
     """
     requirements = Path(__file__).resolve().parent / "requirements.txt"
     command = [sys.executable, "-m", "pip", "install", "--require-hashes", "-r", str(requirements)]
